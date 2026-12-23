@@ -1443,8 +1443,9 @@
         const netTotal = baseTotal;
         let netInst = Math.round((baseTotal - netDown) / term);
         if (netInst < 0) netInst = 0;
+        const netShopPay = Math.max(0, price - netDown);
         
-        return { term, baseDown, extraDown, netDown, inst: netInst, baseTotal, netTotal, shopPay, pct };
+        return { term, baseDown, extraDown, netDown, inst: netInst, baseTotal, netTotal, shopPay: netShopPay, pct };
       }
 
       function ensureValidSelection() {
