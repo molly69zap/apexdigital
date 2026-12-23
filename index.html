@@ -847,6 +847,13 @@
                 <span class="custom-pct-unit">%</span>
               </div>
             </div>
+            <div class="custom-pct-row" style="margin-top: 8px;">
+              <label for="customDownInput" id="customDownLabel">แก้ไขเงินดาวน์</label>
+              <div class="custom-pct-wrap">
+                <input type="number" id="customDownInput" class="input" min="0" step="100" value="0" inputmode="numeric" style="padding-right: 46px;">
+                <span class="custom-pct-unit" id="customDownUnit">บาท</span>
+              </div>
+            </div>
             <div class="extra-formula-note" id="extraFormulaNote">ไม่มีการบวกเงินดาวน์เพิ่ม (ใช้ยอดดาวน์ตามตาราง APEX)</div>
           </div>
         </div>
@@ -1055,6 +1062,7 @@
           from_price: "จากราคาขาย",
           from_down: "จากยอดดาวน์เดิม",
           custom_pct: "กรอก % เอง",
+          custom_down: "แก้ไขเงินดาวน์",
           no_extra_note: "ไม่มีการบวกเงินดาวน์เพิ่ม (ใช้ยอดดาวน์ตามตาราง APEX)",
           extra_note_template: "บวกเพิ่ม {extra} ({pct}% ของ{base} {base_val}) • ตรึงค่าเช่ารวมคงที่ {total} บาท (ค่างวดลดเหลือ {inst}/ด.)",
           summary_title: "สรุปยอดผ่อนชำระ",
@@ -1145,6 +1153,7 @@
           from_price: "From Selling Price",
           from_down: "From Original Down",
           custom_pct: "Custom %",
+          custom_down: "Edit Down Pay",
           no_extra_note: "No extra down payment (using standard APEX down payment table)",
           extra_note_template: "Add +{extra} ({pct}% of {base} {base_val}) • Fixed Total Cost: {total} THB (Installment reduced to {inst}/mo)",
           summary_title: "Installment Summary",
@@ -1235,6 +1244,7 @@
           from_price: "按销售价计算",
           from_down: "按原首付款计算",
           custom_pct: "自定义 %",
+          custom_down: "直接修改首付",
           no_extra_note: "未增加额外首付款（使用标准 APEX 首付价格表）",
           extra_note_template: "额外增加 +{extra} (按{base} {base_val} 的 {pct}%) • 锁定总租金: {total} 泰铢 (月供降至 {inst}/月)",
           summary_title: "分期账单汇总",
@@ -1352,6 +1362,8 @@
         storage: "",
         term: 12,
         extraPct: 0,
+        downInputMode: "pct", // "pct" | "amount"
+        customDownAmount: null,
         editingIndex: -1, // -1 for add mode, >=0 for edit mode
         quoteManuallyEdited: false
       };
@@ -1363,6 +1375,7 @@
       const termGroup = document.getElementById("termGroup");
       const pctPresets = document.getElementById("pctPresets");
       const customPctInput = document.getElementById("customPctInput");
+      const customDownInput = document.getElementById("customDownInput");
       const extraFormulaNote = document.getElementById("extraFormulaNote");
 
       const sumModelTitle = document.getElementById("sumModelTitle");
@@ -1436,9 +1449,16 @@
       function calcPlan(price, plan) {
         // plan = [term, baseDown, inst, baseTotal, shopPay]
         const [term, baseDown, inst, baseTotal, shopPay] = plan;
-        const pct = Math.max(-5, Math.min(100, Number(state.extraPct) || 0));
-        const extraDown = Math.round(price * pct / 100);
-        const netDown = baseDown + extraDown;
+        let pct, extraDown, netDown;
+        if (state.downInputMode === "amount" && state.customDownAmount !== null) {
+          netDown = Math.max(0, Math.round(state.customDownAmount));
+          extraDown = netDown - baseDown;
+          pct = price > 0 ? Math.round((extraDown / price) * 1000) / 10 : 0;
+        } else {
+          pct = Math.max(-5, Math.min(100, Number(state.extraPct) || 0));
+          extraDown = Math.round(price * pct / 100);
+          netDown = Math.max(0, baseDown + extraDown);
+        }
         
         const netTotal = baseTotal;
         let netInst = Math.round((baseTotal - netDown) / term);
@@ -1509,6 +1529,11 @@
           btn.textContent = v.s;
           btn.addEventListener("click", () => {
             state.storage = v.s;
+            if (state.downInputMode === "amount") {
+              state.downInputMode = "pct";
+              state.customDownAmount = null;
+              state.extraPct = 0;
+            }
             state.quoteManuallyEdited = false;
             renderAll();
           });
@@ -1536,11 +1561,26 @@
       }
 
       function renderExtraControls() {
-        pctPresets.querySelectorAll(".pct-btn").forEach(btn => {
-          btn.classList.toggle("active", Number(btn.dataset.pct) === Number(state.extraPct));
-        });
-        if (document.activeElement !== customPctInput) {
-          customPctInput.value = String(state.extraPct);
+        const variant = getCurrentVariant();
+        const activePlan = variant && variant.t.length ? (variant.t.find(p => p[0] === state.term) || variant.t[0]) : null;
+        if (variant && activePlan) {
+          const calc = calcPlan(variant.p, activePlan);
+          if (document.activeElement !== customDownInput) {
+            customDownInput.value = String(calc.netDown);
+          }
+          if (document.activeElement !== customPctInput) {
+            customPctInput.value = String(calc.pct);
+          }
+          pctPresets.querySelectorAll(".pct-btn").forEach(btn => {
+            btn.classList.toggle("active", state.downInputMode === "pct" && Number(btn.dataset.pct) === Number(state.extraPct));
+          });
+        } else {
+          pctPresets.querySelectorAll(".pct-btn").forEach(btn => {
+            btn.classList.toggle("active", Number(btn.dataset.pct) === Number(state.extraPct));
+          });
+          if (document.activeElement !== customPctInput) {
+            customPctInput.value = String(state.extraPct);
+          }
         }
       }
 
@@ -1698,6 +1738,10 @@
 
         // Mode switch
         document.querySelector('label[for="customPctInput"]').textContent = trans.custom_pct;
+        const customDownLabel = document.getElementById("customDownLabel");
+        if (customDownLabel) customDownLabel.textContent = trans.custom_down;
+        const customDownUnit = document.getElementById("customDownUnit");
+        if (customDownUnit) customDownUnit.textContent = trans.baht_suffix;
 
         // Right summary card
         const sumSec = document.getElementById("summarySection");
@@ -1791,6 +1835,11 @@
         const btn = e.target.closest(".cat-btn");
         if (!btn) return;
         state.cat = btn.dataset.cat;
+        if (state.downInputMode === "amount") {
+          state.downInputMode = "pct";
+          state.customDownAmount = null;
+          state.extraPct = 0;
+        }
         state.quoteManuallyEdited = false;
         renderAll();
       });
@@ -1798,6 +1847,11 @@
       // Model Select
       modelSelect.addEventListener("change", () => {
         state.model = modelSelect.value;
+        if (state.downInputMode === "amount") {
+          state.downInputMode = "pct";
+          state.customDownAmount = null;
+          state.extraPct = 0;
+        }
         state.quoteManuallyEdited = false;
         renderAll();
       });
@@ -1808,6 +1862,8 @@
       pctPresets.addEventListener("click", (e) => {
         const btn = e.target.closest(".pct-btn");
         if (!btn) return;
+        state.downInputMode = "pct";
+        state.customDownAmount = null;
         state.extraPct = Number(btn.dataset.pct);
         customPctInput.value = String(state.extraPct);
         state.quoteManuallyEdited = false;
@@ -1823,17 +1879,46 @@
         }
         if (val < -5) val = -5;
         if (val > 100) val = 100;
+        state.downInputMode = "pct";
+        state.customDownAmount = null;
         state.extraPct = val;
         state.quoteManuallyEdited = false;
         renderExtraControls();
         renderSummaryAndTable();
       });
       customPctInput.addEventListener("blur", () => {
-        let val = parseFloat(customPctInput.value);
-        if (isNaN(val) || val < -5) val = 0;
-        if (val > 100) val = 100;
-        state.extraPct = val;
-        customPctInput.value = String(state.extraPct);
+        if (state.downInputMode === "pct") {
+          let val = parseFloat(customPctInput.value);
+          if (isNaN(val) || val < -5) val = 0;
+          if (val > 100) val = 100;
+          state.extraPct = val;
+          customPctInput.value = String(state.extraPct);
+        }
+        renderAll();
+      });
+
+      // Custom Down Payment Amount Input
+      customDownInput.addEventListener("input", () => {
+        let val = parseFloat(customDownInput.value);
+        if (isNaN(val)) return;
+        if (val < 0) val = 0;
+        state.downInputMode = "amount";
+        state.customDownAmount = Math.round(val);
+        state.quoteManuallyEdited = false;
+        renderExtraControls();
+        renderSummaryAndTable();
+      });
+      customDownInput.addEventListener("blur", () => {
+        let val = parseFloat(customDownInput.value);
+        if (isNaN(val) || val < 0) {
+          state.downInputMode = "pct";
+          state.customDownAmount = null;
+          state.extraPct = 0;
+        } else {
+          state.downInputMode = "amount";
+          state.customDownAmount = Math.round(val);
+          customDownInput.value = String(state.customDownAmount);
+        }
         renderAll();
       });
 
